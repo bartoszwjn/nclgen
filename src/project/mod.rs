@@ -6,7 +6,11 @@ use std::{
 
 use anyhow::Context;
 
-use crate::project::{config::Config, outputs::ProjectOutputs, target::ProjectTarget};
+use crate::project::{
+    config::{Config, GlobPattern},
+    outputs::ProjectOutputs,
+    target::ProjectTarget,
+};
 
 mod config;
 mod outputs;
@@ -48,90 +52,17 @@ impl Project {
             let _ = std::env::set_current_dir(&initial_current_dir);
         });
 
-        let common_inputs_before_exclude = config
-            .common_inputs
-            .iter()
-            .map(|i| {
-                i.resolve()
-                    .with_context(|| format!("failed to resolve common input: {}", i))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
-        let common_inputs_exclude = config
-            .common_inputs_exclude
-            .iter()
-            .map(|i| {
-                i.resolve()
-                    .with_context(|| format!("failed to resolve common input exclude: {}", i))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
         let common_inputs = Rc::new(
-            common_inputs_before_exclude
-                .difference(&common_inputs_exclude)
-                .cloned()
-                .collect::<BTreeSet<_>>(),
+            resolve_file_patterns(&config.common_inputs, &config.common_inputs_exclude)
+                .context("failed to resolve common inputs")?,
         );
-        let import_dirs_before_exclude = config
-            .import_dirs
-            .iter()
-            .map(|i| {
-                i.resolve()
-                    .with_context(|| format!("failed to resolve import dir: {}", i))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
-        let import_dirs_exclude = config
-            .import_dirs_exclude
-            .iter()
-            .map(|i| {
-                i.resolve()
-                    .with_context(|| format!("failed to resolve import dir exclude: {}", i))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
         let import_dirs = Rc::new(
-            import_dirs_before_exclude
-                .difference(&import_dirs_exclude)
-                .cloned()
-                .collect::<BTreeSet<_>>(),
+            resolve_file_patterns(&config.import_dirs, &config.import_dirs_exclude)
+                .context("failed to resolve import dirs")?,
         );
-
-        let eval_contracts_before_exclude = config
-            .eval_contracts
-            .iter()
-            .map(|i| {
-                i.resolve()
-                    .with_context(|| format!("failed to resolve eval contracts: {}", i))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
-        let eval_contracts_exclude = config
-            .eval_contracts_exclude
-            .iter()
-            .map(|i| {
-                i.resolve()
-                    .with_context(|| format!("failed to resolve eval contracts exclude: {}", i))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
-        let eval_contracts = Rc::new(
-            eval_contracts_before_exclude
-                .difference(&eval_contracts_exclude)
-                .cloned()
-                .collect::<BTreeSet<_>>(),
+        let apply_contracts = Rc::new(
+            resolve_file_patterns(&config.apply_contracts, &config.apply_contracts_exclude)
+                .context("failed to resolve applied contracts")?,
         );
 
         drop(restore_current_dir_guard);
@@ -153,7 +84,7 @@ impl Project {
                         &project_root,
                         Rc::clone(&common_inputs),
                         Rc::clone(&import_dirs),
-                        Rc::clone(&eval_contracts),
+                        Rc::clone(&apply_contracts),
                         target_config,
                     )
                     .with_context(|| format!("failed to resolve target {}", target_name))?,
@@ -202,4 +133,35 @@ fn find_project() -> anyhow::Result<PathBuf> {
             anyhow::bail!("reached root without finding project dir");
         };
     }
+}
+
+fn resolve_file_patterns(
+    include: &[GlobPattern],
+    exclude: &[GlobPattern],
+) -> anyhow::Result<BTreeSet<PathBuf>> {
+    let included = include
+        .iter()
+        .map(|i| {
+            i.resolve()
+                .with_context(|| format!("failed to resolve include pattern: {}", i))
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect::<BTreeSet<_>>();
+    let excluded = exclude
+        .iter()
+        .map(|i| {
+            i.resolve()
+                .with_context(|| format!("failed to resolve exclude pattern: {}", i))
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect::<BTreeSet<_>>();
+    let difference = included
+        .difference(&excluded)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    Ok(difference)
 }

@@ -7,7 +7,7 @@ use std::{
 use anyhow::{self, Context};
 
 use crate::{
-    external::nickel::{nickel_eval, nickel_export},
+    external::nickel,
     project::{config::ConfigTarget, outputs::TargetOutputs},
 };
 
@@ -15,7 +15,7 @@ use crate::{
 pub struct ProjectTarget {
     common_inputs: Rc<BTreeSet<PathBuf>>,
     import_dirs: Rc<BTreeSet<PathBuf>>,
-    eval_contracts: Rc<BTreeSet<PathBuf>>,
+    apply_contracts: Rc<BTreeSet<PathBuf>>,
     inputs: BTreeSet<PathBuf>,
     outputs_field: Option<String>,
     outputs_dir: PathBuf,
@@ -26,7 +26,7 @@ impl ProjectTarget {
         project_root: &Path,
         common_inputs: Rc<BTreeSet<PathBuf>>,
         import_dirs: Rc<BTreeSet<PathBuf>>,
-        eval_contracts: Rc<BTreeSet<PathBuf>>,
+        apply_contracts: Rc<BTreeSet<PathBuf>>,
         config: &ConfigTarget,
     ) -> anyhow::Result<Self> {
         let initial_current_dir = std::env::current_dir().context("failed to get current dir")?;
@@ -40,39 +40,15 @@ impl ProjectTarget {
             let _ = std::env::set_current_dir(&initial_current_dir);
         });
 
-        let inputs_before_exclude = config
-            .inputs
-            .iter()
-            .map(|i| {
-                i.resolve()
-                    .with_context(|| format!("failed to resolve input: {}", i))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
-        let inputs_exclude = config
-            .inputs_exclude
-            .iter()
-            .map(|i| {
-                i.resolve()
-                    .with_context(|| format!("failed to resolve input exclude: {}", i))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
-        let inputs = inputs_before_exclude
-            .difference(&inputs_exclude)
-            .cloned()
-            .collect::<BTreeSet<_>>();
+        let inputs = super::resolve_file_patterns(&config.inputs, &config.inputs_exclude)
+            .context("failed to resolve inputs")?;
 
         drop(restore_current_dir_guard);
 
         Ok(Self {
             common_inputs,
             import_dirs,
-            eval_contracts,
+            apply_contracts,
             inputs,
             outputs_field: if config.outputs_field.is_empty() {
                 None
@@ -84,24 +60,11 @@ impl ProjectTarget {
     }
 
     pub fn build_outputs(&self) -> anyhow::Result<TargetOutputs> {
-        if !self.eval_contracts.is_empty() {
-            nickel_eval(
-                self.import_dirs.iter().map(PathBuf::as_path),
-                self.common_inputs
-                    .iter()
-                    .map(PathBuf::as_path)
-                    .chain(self.inputs.iter().map(PathBuf::as_path)),
-                self.eval_contracts.iter().map(PathBuf::as_path),
-                None,
-            )
-            .context("failed to evaluate before generating outputs")?;
-        }
-        let nickel_export_output = nickel_export(
+        let nickel_export_output = nickel::exec(
+            "export",
             self.import_dirs.iter().map(PathBuf::as_path),
-            self.common_inputs
-                .iter()
-                .map(PathBuf::as_path)
-                .chain(self.inputs.iter().map(PathBuf::as_path)),
+            self.get_inputs(),
+            self.apply_contracts.iter().map(PathBuf::as_path),
             self.outputs_field.as_deref(),
         )
         .context("failed to generate outputs with nickel export")?;
@@ -117,16 +80,21 @@ impl ProjectTarget {
     }
 
     pub fn debug_eval(&self, field: Option<&str>) -> anyhow::Result<String> {
-        let output = nickel_eval(
+        let output = nickel::exec(
+            "eval",
             self.import_dirs.iter().map(PathBuf::as_path),
-            self.common_inputs
-                .iter()
-                .map(PathBuf::as_path)
-                .chain(self.inputs.iter().map(PathBuf::as_path)),
+            self.get_inputs(),
             [],
             field,
         )
-        .context("debug evalutaion failed")?;
+        .context("debug evaluation failed")?;
         Ok(String::from_utf8_lossy(&output).into_owned())
+    }
+
+    fn get_inputs(&self) -> impl Iterator<Item = &Path> {
+        self.common_inputs
+            .iter()
+            .chain(&self.inputs)
+            .map(PathBuf::as_path)
     }
 }

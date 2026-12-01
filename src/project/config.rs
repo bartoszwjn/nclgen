@@ -33,23 +33,16 @@ pub struct Config {
     pub import_dirs_exclude: Vec<GlobPattern>,
     /// Contracts that will be applied to the evaluation for the whole target.
     ///
-    /// If list not empty, before executing `nickel export` to obtain target outputs,
-    /// `nclgen` will execute `nickel eval` to evaluate the same inputs that will
-    /// be used for `nickel export`, but will also apply these contracts to the
-    /// value of the whole evaluation.
-    ///
-    /// If list empty, only the value of `outputs_field` for a given target
-    /// will be evaluated. Other field might not be evaluated and have contracts
-    /// applied that would fail if evaluated, but will be silently ignored instead.
+    /// Corresponds to the `--apply-contract` flag of the Nickel CLI.
     ///
     /// Relative to project root.
     #[serde(default)]
-    pub eval_contracts: Vec<GlobPattern>,
-    /// Glob pattern of files which will be excluded from `eval_contracts` matches.
+    pub apply_contracts: Vec<GlobPattern>,
+    /// Glob pattern of files which will be excluded from `apply_contracts` matches.
     ///
     /// Relative to project root.
     #[serde(default)]
-    pub eval_contracts_exclude: Vec<GlobPattern>,
+    pub apply_contracts_exclude: Vec<GlobPattern>,
     /// Targets for evaluating and generating resources.
     pub targets: BTreeMap<String, ConfigTarget>,
 }
