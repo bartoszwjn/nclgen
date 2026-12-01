@@ -6,24 +6,19 @@ use std::{
 
 use anyhow::Context;
 
-pub fn nickel_eval<'a>(
+pub(crate) fn exec<'a>(
+    subcommand: &str,
     import_paths: impl IntoIterator<Item = &'a Path>,
     inputs: impl IntoIterator<Item = &'a Path>,
     apply_contracts: impl IntoIterator<Item = &'a Path>,
     field: Option<&str>,
 ) -> anyhow::Result<Vec<u8>> {
-    let cmd = nickel_cmd();
-
-    let mut command = Command::new(&cmd);
-    command.arg("eval");
+    let mut command = Command::new(nickel_cmd());
+    command.arg(subcommand);
 
     for import_path in import_paths {
         command.arg("--import-path");
         command.arg(import_path);
-    }
-
-    for input in inputs {
-        command.arg(input);
     }
 
     for apply_contract in apply_contracts {
@@ -36,54 +31,21 @@ pub fn nickel_eval<'a>(
         command.arg(field);
     }
 
-    command.stderr(Stdio::inherit());
-
-    let nickel_result = command
-        .output()
-        .with_context(|| format!("failed to run {:?} eval", cmd))?;
-
-    if !nickel_result.status.success() {
-        anyhow::bail!("nickel eval failed ({})", nickel_result.status);
-    }
-
-    Ok(nickel_result.stdout)
-}
-
-pub fn nickel_export<'a>(
-    import_paths: impl IntoIterator<Item = &'a Path>,
-    inputs: impl IntoIterator<Item = &'a Path>,
-    field: Option<&str>,
-) -> anyhow::Result<Vec<u8>> {
-    let cmd = nickel_cmd();
-
-    let mut command = Command::new(&cmd);
-    command.arg("export");
-
-    for import_path in import_paths {
-        command.arg("--import-path");
-        command.arg(import_path);
-    }
-
     for input in inputs {
         command.arg(input);
     }
 
-    if let Some(field) = field {
-        command.arg("--field");
-        command.arg(field);
-    }
-
     command.stderr(Stdio::inherit());
 
-    let nickel_result = command
+    let output = command
         .output()
-        .with_context(|| format!("failed to run {:?} export", cmd))?;
+        .with_context(|| format!("failed to run {:?} {}", command.get_program(), subcommand))?;
 
-    if !nickel_result.status.success() {
-        anyhow::bail!("nickel export failed ({})", nickel_result.status);
+    if !output.status.success() {
+        anyhow::bail!("nickel {} failed ({})", subcommand, output.status);
     }
 
-    Ok(nickel_result.stdout)
+    Ok(output.stdout)
 }
 
 fn nickel_cmd() -> OsString {
